@@ -955,6 +955,7 @@ window.workLog={get:()=>LOG,set:a=>{if(Array.isArray(a)){const m=new Map(LOG.map
 
 
 
+
 <!-- ===== 圃場の区分（会社田・会社畑・セット・単品・菜の花エコ／新規・解約・台帳） ===== -->
 <style>
 #cBar{position:absolute;z-index:1002;left:6px;right:6px;top:calc(env(safe-area-inset-top) + 8px);background:#333;color:#fff;border-radius:12px;padding:8px 10px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:14px}
@@ -1007,9 +1008,9 @@ body.printing #cBar{display:none!important}
 <script>
 (()=>{
 const KEY='tahara_fude_cat',OKEY='tahara_cat_only',HKEY='tahara_cat_cancel';
-const CAT={1:{n:'会社（田）',s1:'会社田',c:'#ffcc00',s:'#a07800'},4:{n:'会社（畑）',s1:'会社畑',c:'#ff8c1a',s:'#a85400'},
+const CAT={1:{n:'会社（田）',s1:'会社田',c:'#ffcc00',s:'#a07800'},4:{n:'会社（畑）',s1:'会社畑',c:'#b65fe0',s:'#6d2a91'},
            2:{n:'セット',s1:'セット',c:'#34c759',s:'#1b7a35',cust:1},3:{n:'単品',s1:'単品',c:'#2f8cff',s:'#1456b0',cust:1},
-           5:{n:'菜の花エコ',s1:'菜の花',c:'#b65fe0',s:'#6d2a91',cust:1}};
+           5:{n:'菜の花エコ',s1:'菜の花',c:'#ff8c1a',s:'#a85400',cust:1}};
 const ORDER=[1,4,2,3,5];
 const $=id=>document.getElementById(id);
 let C={};try{C=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){C={}}
@@ -1134,7 +1135,7 @@ document.getElementById('btns').insertBefore(btn,document.getElementById('bDraw'
 window.catBulk=(coords,regionName)=>{
   if(!window.fudeItemsIn){alert('区画データがありません');return}
   const its=fudeItemsIn(coords);if(!its.length){alert('この地区の中に区画がありません');return}
-  const a=prompt(`地区「${regionName||''}」の中の区画 ${its.length}枚を区分します。番号を入れてください：\n1＝会社（田）黄\n4＝会社（畑）オレンジ\n2＝セット 緑\n3＝単品 青\n5＝菜の花エコ 紫\n0＝区分を消す`,'1');
+  const a=prompt(`地区「${regionName||''}」の中の区画 ${its.length}枚を区分します。番号を入れてください：\n1＝会社（田）黄\n4＝会社（畑）紫\n2＝セット 緑\n3＝単品 青\n5＝菜の花エコ オレンジ\n0＝区分を消す`,'1');
   if(a===null)return;const c=+a;if(![0,1,2,3,4,5].includes(c)){alert('0〜5の番号を入れてください');return}
   let cust='',nw=false;
   if(c){if(CAT[c].cust)cust=(prompt('お客様名（空欄でもOK）','')||'').trim();nw=confirm('今期の「新規」契約ですか？\nOK＝新規　キャンセル＝新規ではない')}
