@@ -748,6 +748,7 @@ q.placeholder='町名・地区名・小字・地番で検索';
 </script>
 
 
+
 <!-- ===== 作業実績（タップで✅・日別・地区別の面積集計） ===== -->
 <style>
 #wBar{position:absolute;z-index:1002;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 8px);background:#7a1f5c;color:#fff;border-radius:12px;padding:8px 10px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:14px}
@@ -757,7 +758,7 @@ q.placeholder='町名・地区名・小字・地番で検索';
 #wBar button{border:none;border-radius:8px;padding:7px 10px;font-size:14px;font-weight:bold;background:#fff;color:#7a1f5c}
 #wBar .st{margin-top:6px;font-size:13px;line-height:1.4}
 #wBar .st b{font-size:16px}
-body.wmode #top,body.wmode #farmLegend{display:none}
+body.wmode #top,body.printing #wBar,body.printing #wToast,body.wmode #farmLegend{display:none}
 .wl{background:#fff!important;border:none!important;box-shadow:none!important;padding:0 3px!important;font-size:11px;font-weight:bold;border-radius:4px!important;line-height:1.3}
 .wl:before{display:none}
 #wSheet table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}
@@ -773,12 +774,25 @@ body.wmode #top,body.wmode #farmLegend{display:none}
   <div class="r">
     <input type="date" id="wDate">
     <select id="wWork"></select>
+    <button id="wSend" style="background:#ffd60a;color:#222">記録</button>
     <button id="wSum">集計</button>
     <button id="wEnd">終了</button>
   </div>
   <div class="st" id="wStat"></div>
 </div>
 <div id="wToast"></div>
+<div class="sheet" id="wCfg">
+  <button class="x" onclick="document.getElementById('wCfg').style.display='none'">×</button>
+  <h3>日報（スプレッドシート）の設定</h3>
+  <label>GASウェブアプリのURL（https://script.google.com/macros/s/…/exec）</label>
+  <input id="cUrl" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+  <label>作業者名（この端末で記録する人）</label>
+  <input id="cWorker" placeholder="例：nozu">
+  <label>合言葉（GASで設定した場合だけ）</label>
+  <input id="cKey" placeholder="空欄でOK">
+  <div class="ref" id="cMsg"></div>
+  <div class="bt"><button id="cSave">保存</button><button class="sub" id="cTest">接続テスト</button></div>
+</div>
 <div class="sheet" id="wSheet">
   <button class="x" onclick="document.getElementById('wSheet').style.display='none'">×</button>
   <h3 id="wTitle">作業実績</h3>
@@ -801,6 +815,11 @@ const md=s=>{const[,m,d]=s.split('-');return `${+m}/${+d}`};
 const colorOf=w=>PAL[Math.max(0,TYPES.indexOf(w))%PAL.length];
 const fmtA=m2=>(m2/100).toFixed(m2>=100000?0:1)+'a';
 const keyOf=it=>it.cy.toFixed(6)+','+it.cx.toFixed(6);
+const DKEY='tahara_work_del',CKEY='tahara_work_cfg';
+let DEL=[];try{DEL=JSON.parse(localStorage.getItem(DKEY)||'[]')}catch(e){DEL=[]}
+let CFG={};try{CFG=JSON.parse(localStorage.getItem(CKEY)||'{}')}catch(e){CFG={}}
+const saveDel=()=>localStorage.setItem(DKEY,JSON.stringify(DEL));
+LOG.forEach(r=>{if(!r.id)r.id=r.w+'|'+r.k});
 let sel={};try{sel=JSON.parse(localStorage.getItem(SKEY)||'{}')}catch(e){}
 window.workMode=false;
 
@@ -828,9 +847,10 @@ window.workTap=(it,l)=>{if(!window.workMode)return false;
   const {d,w}=cur(),k=keyOf(it),i=LOG.findIndex(r=>r.w===w&&r.k===k);
   if(i>=0){const r=LOG[i];
     if(r.d!==d&&!confirm(`この区画は ${md(r.d)} に「${w}」済みです。\nチェックを外しますか？`))return true;
-    LOG.splice(i,1);saveLog();toast(`取り消し ${fmtA(it.a)}`);}
+    if(r.sent){DEL.push(r.id);saveDel()}LOG.splice(i,1);saveLog();toast(`取り消し ${fmtA(it.a)}`);}
   else{const rg=regionOf(it),nm=window.fudeNames&&fudeNames.get()[k];
-    LOG.push({d,w,k,a:Math.round(it.a),t:it.t,lat:+it.cy.toFixed(6),lng:+it.cx.toFixed(6),rid:rg?rg.id:'',rname:rg?rg.name:'',aza:nm?nm.aza||'':'',chi:nm?nm.chi||'':'',ts:Date.now()});
+    DEL=DEL.filter(x=>x!==w+'|'+k);saveDel();
+    LOG.push({id:w+'|'+k,sent:false,worker:CFG.worker||'',d,w,k,a:Math.round(it.a),t:it.t,lat:+it.cy.toFixed(6),lng:+it.cx.toFixed(6),rid:rg?rg.id:'',rname:rg?rg.name:'',aza:nm?nm.aza||'':'',chi:nm?nm.chi||'':'',ts:Date.now()});
     saveLog();toast(`✅ ${w} ${fmtA(it.a)}${rg?'（'+(rg.name||'')+'）':''}`);}
   l.setStyle({weight:1,color:'#888',fillOpacity:.22});window.fudeRefresh&&fudeRefresh(true);status();return true;};
 
@@ -838,7 +858,9 @@ window.workTap=(it,l)=>{if(!window.workMode)return false;
 function status(){if(!window.workMode)return;const {d,w}=cur();
   const all=LOG.filter(r=>r.w===w),day=all.filter(r=>r.d===d);
   const s=a=>a.reduce((x,r)=>x+r.a,0);
-  $('wStat').innerHTML=`${md(d)}：<b>${fmtA(s(day))}</b>（${day.length}枚）　「${w}」累計：<b>${fmtA(s(all))}</b>（${all.length}枚）`;}
+  const un=LOG.filter(r=>!r.sent).length+DEL.length;
+  $('wStat').innerHTML=`${md(d)}：<b>${fmtA(s(day))}</b>（${day.length}枚）　「${w}」累計：<b>${fmtA(s(all))}</b>（${all.length}枚）`+(un?`<br>📤 日報に未記録：${un}件`:(LOG.length?'<br>✅ 日報に記録済み':''));
+  $('wSend').textContent=un?`記録(${un})`:'記録';}
 
 // ---- 集計 ----
 function summary(){const {w}=cur();const recs=LOG.filter(r=>r.w===w);
@@ -865,8 +887,36 @@ function summary(){const {w}=cur();const recs=LOG.filter(r=>r.w===w);
   const ws=[...new Set(LOG.map(r=>r.w))].filter(x=>x!==w);
   if(ws.length)h+=`<h4>ほかの作業</h4>`+ws.map(x=>{const a=LOG.filter(r=>r.w===x);return `<div style="font-size:13px;padding:3px 0"><span style="color:${colorOf(x)}">■</span> ${x}：${fmtA(sum(a))}（${a.length}枚）</div>`}).join('');
   if(!recs.length)h+=`<p style="color:#888;font-size:13px">まだ記録がありません。地図を拡大して区画をタップすると ✅ が付きます。</p>`;
+  h+=`<p style="font-size:12px;color:#888;margin-top:12px">日報の送り先：${CFG.url?'設定済み（作業者：'+(CFG.worker||'未設定')+'）':'未設定'}　<a href="#" onclick="event.preventDefault();window.__openWCfg()">設定</a></p>`;
   $('wTitle').textContent=`作業実績：${w}`;$('wBody').innerHTML=h;$('wSheet').style.display='block';}
-$('wSum').onclick=summary;
+$('wSum').onclick=summary;window.__openWCfg=()=>openCfg();
+// ---- 記録（スプレッドシートへ送信） ----
+function openCfg(msg){$('cUrl').value=CFG.url||'';$('cWorker').value=CFG.worker||'';$('cKey').value=CFG.key||'';$('cMsg').textContent=msg||'';$('wSheet').style.display='none';$('wCfg').style.display='block'}
+$('cSave').onclick=()=>{CFG={url:$('cUrl').value.trim(),worker:$('cWorker').value.trim(),key:$('cKey').value.trim()};localStorage.setItem(CKEY,JSON.stringify(CFG));
+  LOG.forEach(r=>{if(!r.sent&&!r.worker)r.worker=CFG.worker});saveLog();$('wCfg').style.display='none';toast('設定を保存しました');status()};
+$('cTest').onclick=async()=>{const u=$('cUrl').value.trim();if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(u)){$('cMsg').textContent='URLが正しくありません（https://script.google.com/macros/s/…/exec）';return}
+  $('cMsg').textContent='接続中…';try{const r=await fetch(u);const j=await r.json();$('cMsg').textContent=j.ok?`✅ つながりました：「${j.sheet}」`:'応答はありましたが内容が違います'}catch(e){$('cMsg').textContent='つながりません：URLとデプロイ設定（アクセス：全員）を確認してください'}};
+let sending=false;
+$('wSend').onclick=async()=>{
+  if(!CFG.url){openCfg('はじめに、GASのURLと作業者名を設定してください。');return}
+  const recs=LOG.filter(r=>!r.sent),del=DEL.slice();
+  if(!recs.length&&!del.length){toast('新しく記録するものはありません');return}
+  if(sending)return;sending=true;$('wSend').textContent='送信中…';
+  const towns=r=>{let t='';layer.eachLayer(l=>{if(!t&&inPoly([r.lat,r.lng],l.feature.geometry))t=l.feature.properties.name});return t};
+  let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
+  const nm=window.fudeNames?fudeNames.get():{};
+  const body={key:CFG.key||'',del,recs:recs.map(r=>{const rg=regs.find(x=>x.id===r.rid),n=nm[r.k]||{};
+    return {id:r.id,d:r.d,w:r.w,worker:r.worker||CFG.worker||'',region:rg?rg.name:(r.rname||''),town:towns(r),aza:n.aza||r.aza||'',chi:n.chi||r.chi||'',t:r.t,a:r.a,lat:r.lat,lng:r.lng,ts:r.ts}})};
+  try{
+    const res=await fetch(CFG.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
+    const j=await res.json();
+    if(!j.ok)throw new Error(j.error||'エラー');
+    const ids=new Set(recs.map(r=>r.id));LOG.forEach(r=>{if(ids.has(r.id))r.sent=true});saveLog();
+    DEL=DEL.filter(x=>!del.includes(x));saveDel();
+    toast(`📝 日報に記録しました（追加${j.added}・更新${j.updated}・取消${j.deleted}）`);
+  }catch(e){alert('記録できませんでした：'+(e.message||e)+'\n電波の良い所でもう一度「記録」を押してください。チェックはスマホに残っています。')}
+  sending=false;status();
+};
 $('wCsv').onclick=()=>{const L=['日付,作業,地区,町,小字,地番,種別,面積(a),面積(反)'];
   let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
   const towns={};
