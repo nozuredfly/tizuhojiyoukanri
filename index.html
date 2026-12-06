@@ -250,6 +250,7 @@ apply();
 
 
 
+
 <!-- ===== 地区（圃場の呼び名ごとの範囲）機能 ===== -->
 <style>
 #drawBar{position:absolute;z-index:1002;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 10px);background:#2f5d46;color:#fff;border-radius:12px;padding:10px 12px;display:none;align-items:center;gap:8px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
@@ -453,10 +454,10 @@ const today=()=>new Date().toISOString().slice(0,10);
 window.exportCSV=()=>{const u=UNITS[unit].n;const L=[['町','地区名','品種',`面積(${u})`,'メモ'].join(',')];
   regions.forEach(r=>{const rows=(r.rows&&r.rows.length)?r.rows:[{variety:'',m2:0}];rows.forEach(x=>L.push([r.town,r.name,x.variety,(x.m2/UNITS[unit].k).toFixed(2),(r.memo||'').replace(/[\n,]/g,' ')].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')))});
   dl(`地区一覧_${today()}.csv`,'﻿'+L.join('\n'),'text/csv')};
-window.exportJSON=()=>dl(`地区データ_${today()}.json`,JSON.stringify({app:'tahara-town-map',v:2,saved:new Date().toISOString(),regions,fudeNames:window.fudeNames?fudeNames.get():{}},null,1),'application/json');
+window.exportJSON=()=>dl(`地区データ_${today()}.json`,JSON.stringify({app:'tahara-town-map',v:2,saved:new Date().toISOString(),regions,fudeNames:window.fudeNames?fudeNames.get():{},workLog:window.workLog?workLog.get():[]},null,1),'application/json');
 $('impFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());const rs=d.regions||d;if(!Array.isArray(rs))throw 0;
   const mode=regions.length?(confirm(`${rs.length}件を読み込みます。\nOK＝今のデータに追加（同じものは上書き）\nキャンセル＝やめる`)):true;if(!mode)return;
-  const m=new Map(regions.map(r=>[r.id,r]));rs.forEach(r=>m.set(r.id,r));regions=[...m.values()];save();renderAll();if(d.fudeNames&&window.fudeNames)fudeNames.set({...fudeNames.get(),...d.fudeNames});openList();alert('読み込みました')}catch(_){alert('読み込めないファイルです')}e.target.value=''};
+  const m=new Map(regions.map(r=>[r.id,r]));rs.forEach(r=>m.set(r.id,r));regions=[...m.values()];save();renderAll();if(d.fudeNames&&window.fudeNames)fudeNames.set({...fudeNames.get(),...d.fudeNames});if(d.workLog&&window.workLog)workLog.set(d.workLog);openList();alert('読み込みました')}catch(_){alert('読み込めないファイルです')}e.target.value=''};
 })();
 </script>
 
@@ -513,7 +514,7 @@ function refresh(){
   shown.forEach((l,i)=>{if(!want.has(i)){rend._map&&l.remove();shown.delete(i)}});
   want.forEach(i=>{if(shown.has(i))return;const it=F.items[i],c=COL[it.t]||COL[2];
     const l=L.polygon(it.r,{renderer:rend,pane:'fude',color:c.c,weight:1,opacity:.9,fillColor:c.f,fillOpacity:.22});
-    l.on('click',e=>{L.DomEvent.stopPropagation(e);showFude(it)});l.addTo(map);window.fudeDecorate&&fudeDecorate(it,l);shown.set(i,l)});
+    l.on('click',e=>{L.DomEvent.stopPropagation(e);if(window.workTap&&workTap(it,l))return;showFude(it)});l.addTo(map);window.fudeDecorate&&fudeDecorate(it,l);window.workDecorate&&workDecorate(it,l);shown.set(i,l)});
   // 1枚ずつ表示しているときは100mメッシュを隠す
   const on=F&&fudeOn&&map.getZoom()>=MINZ,pane=map.getPane('farm');if(pane)pane.style.display=on?'none':'';
   const sm=document.querySelector('#farmLegend small');if(sm&&!sm.dataset.fix)sm.textContent=on?'農水省 筆ポリゴン（1枚ずつ・タップで面積）':'100m四方ごとの大まかな位置（2021年）'+(F?'　拡大すると1枚ずつ表示':'');
@@ -743,6 +744,148 @@ q.addEventListener('input',()=>{
 });
 list.addEventListener('click',e=>{const d=e.target.closest('[data-x]');if(!d)return;const x=extra[+d.dataset.x];list.style.display='none';q.blur();x&&x.go()});
 q.placeholder='町名・地区名・小字・地番で検索';
+})();
+</script>
+
+
+<!-- ===== 作業実績（タップで✅・日別・地区別の面積集計） ===== -->
+<style>
+#wBar{position:absolute;z-index:1002;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 8px);background:#7a1f5c;color:#fff;border-radius:12px;padding:8px 10px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:14px}
+#wBar .r{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#wBar input,#wBar select{font-size:16px;padding:6px 8px;border-radius:8px;border:none;background:#fff;color:#222}
+#wBar select{flex:1;min-width:110px}
+#wBar button{border:none;border-radius:8px;padding:7px 10px;font-size:14px;font-weight:bold;background:#fff;color:#7a1f5c}
+#wBar .st{margin-top:6px;font-size:13px;line-height:1.4}
+#wBar .st b{font-size:16px}
+body.wmode #top,body.wmode #farmLegend{display:none}
+.wl{background:#fff!important;border:none!important;box-shadow:none!important;padding:0 3px!important;font-size:11px;font-weight:bold;border-radius:4px!important;line-height:1.3}
+.wl:before{display:none}
+#wSheet table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}
+#wSheet th,#wSheet td{border-bottom:1px solid #eee;padding:6px 4px;text-align:right;white-space:nowrap}
+#wSheet th:first-child,#wSheet td:first-child{text-align:left;white-space:normal}
+#wSheet th{background:#f6f2f5;color:#7a1f5c}
+#wSheet .bar{height:6px;background:#eee;border-radius:3px;margin-top:3px}
+#wSheet .bar div{height:100%;border-radius:3px}
+#wSheet h4{margin:14px 0 2px;color:#7a1f5c;font-size:15px}
+#wToast{position:absolute;z-index:1100;left:50%;bottom:calc(env(safe-area-inset-bottom) + 90px);transform:translateX(-50%);background:rgba(0,0,0,.78);color:#fff;padding:8px 14px;border-radius:20px;font-size:14px;display:none;white-space:nowrap}
+</style>
+<div id="wBar">
+  <div class="r">
+    <input type="date" id="wDate">
+    <select id="wWork"></select>
+    <button id="wSum">集計</button>
+    <button id="wEnd">終了</button>
+  </div>
+  <div class="st" id="wStat"></div>
+</div>
+<div id="wToast"></div>
+<div class="sheet" id="wSheet">
+  <button class="x" onclick="document.getElementById('wSheet').style.display='none'">×</button>
+  <h3 id="wTitle">作業実績</h3>
+  <div id="wBody"></div>
+  <div class="bt">
+    <button class="sub" id="wCsv">CSV書き出し（日報と照合用）</button>
+  </div>
+</div>
+<script>
+(()=>{
+const KEY='tahara_work_v1',WKEY='tahara_work_types',SKEY='tahara_work_sel';
+const DEF=['耕起','代かき','田植え','除草剤','追肥','防除','稲刈り','秋起こし','畦草刈り','播種','定植','収穫'];
+const PAL=['#e6194b','#f58231','#3cb44b','#4363d8','#911eb4','#46a0a0','#f032e6','#9a6324','#800000','#808000','#000075','#2f5d46'];
+const $=id=>document.getElementById(id);
+let LOG=[];try{LOG=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){LOG=[]}
+let TYPES=DEF.slice();try{const t=JSON.parse(localStorage.getItem(WKEY)||'null');if(Array.isArray(t)&&t.length)TYPES=t}catch(e){}
+const saveLog=()=>localStorage.setItem(KEY,JSON.stringify(LOG));
+const today=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10)};
+const md=s=>{const[,m,d]=s.split('-');return `${+m}/${+d}`};
+const colorOf=w=>PAL[Math.max(0,TYPES.indexOf(w))%PAL.length];
+const fmtA=m2=>(m2/100).toFixed(m2>=100000?0:1)+'a';
+const keyOf=it=>it.cy.toFixed(6)+','+it.cx.toFixed(6);
+let sel={};try{sel=JSON.parse(localStorage.getItem(SKEY)||'{}')}catch(e){}
+window.workMode=false;
+
+function fillTypes(){$('wWork').innerHTML=TYPES.map(t=>`<option>${t}</option>`).join('')+'<option value="__add">＋ 作業を追加…</option>';
+  $('wWork').value=TYPES.includes(sel.w)?sel.w:TYPES[0];}
+fillTypes();$('wDate').value=today();
+const cur=()=>({d:$('wDate').value||today(),w:$('wWork').value});
+$('wWork').onchange=()=>{if($('wWork').value==='__add'){const n=(prompt('追加する作業の名前（例：溝切り、中干し）')||'').trim();
+    if(n&&!TYPES.includes(n)){TYPES.push(n);localStorage.setItem(WKEY,JSON.stringify(TYPES))}fillTypes();if(n)$('wWork').value=n}
+  sel.w=$('wWork').value;localStorage.setItem(SKEY,JSON.stringify(sel));redraw()};
+$('wDate').onchange=()=>status();
+
+// ---- 区画の見た目（作業モード中） ----
+window.workDecorate=(it,l)=>{if(!window.workMode)return;const w=cur().w,rec=LOG.find(r=>r.w===w&&r.k===keyOf(it));if(!rec)return;
+  const c=colorOf(w);l.setStyle({color:c,weight:2.5,fillColor:c,fillOpacity:.55});
+  if(map.getZoom()>=16){l.unbindTooltip();l.bindTooltip('✅'+md(rec.d),{permanent:true,direction:'center',className:'wl'})}};
+function redraw(){window.fudeRefresh&&fudeRefresh(true);status()}
+
+// ---- タップでチェック ----
+const toast=t=>{const e=$('wToast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',1600)};
+function regionOf(it){let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
+  const inR=(lat,lng,r)=>{let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const[yi,xi]=r[i],[yj,xj]=r[j];if((yi>lat)!=(yj>lat)&&lng<(xj-xi)*(lat-yi)/(yj-yi)+xi)c=!c}return c};
+  return regs.find(r=>r.coords&&inR(it.cy,it.cx,r.coords))||null}
+window.workTap=(it,l)=>{if(!window.workMode)return false;
+  const {d,w}=cur(),k=keyOf(it),i=LOG.findIndex(r=>r.w===w&&r.k===k);
+  if(i>=0){const r=LOG[i];
+    if(r.d!==d&&!confirm(`この区画は ${md(r.d)} に「${w}」済みです。\nチェックを外しますか？`))return true;
+    LOG.splice(i,1);saveLog();toast(`取り消し ${fmtA(it.a)}`);}
+  else{const rg=regionOf(it),nm=window.fudeNames&&fudeNames.get()[k];
+    LOG.push({d,w,k,a:Math.round(it.a),t:it.t,lat:+it.cy.toFixed(6),lng:+it.cx.toFixed(6),rid:rg?rg.id:'',rname:rg?rg.name:'',aza:nm?nm.aza||'':'',chi:nm?nm.chi||'':'',ts:Date.now()});
+    saveLog();toast(`✅ ${w} ${fmtA(it.a)}${rg?'（'+(rg.name||'')+'）':''}`);}
+  l.setStyle({weight:1,color:'#888',fillOpacity:.22});window.fudeRefresh&&fudeRefresh(true);status();return true;};
+
+// ---- 状況表示 ----
+function status(){if(!window.workMode)return;const {d,w}=cur();
+  const all=LOG.filter(r=>r.w===w),day=all.filter(r=>r.d===d);
+  const s=a=>a.reduce((x,r)=>x+r.a,0);
+  $('wStat').innerHTML=`${md(d)}：<b>${fmtA(s(day))}</b>（${day.length}枚）　「${w}」累計：<b>${fmtA(s(all))}</b>（${all.length}枚）`;}
+
+// ---- 集計 ----
+function summary(){const {w}=cur();const recs=LOG.filter(r=>r.w===w);
+  let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
+  // 地区ごと：全体面積（区画）と完了面積
+  const rows=regs.map(r=>{const its=window.fudeItemsIn?fudeItemsIn(r.coords):[];const keys=new Set(its.map(keyOf));
+    const tot=its.reduce((x,i)=>x+i.a,0),done=recs.filter(x=>keys.has(x.k));return {r,tot,n:its.length,done:done.reduce((x,y)=>x+y.a,0),dn:done.length,keys}});
+  const inAny=new Set();rows.forEach(x=>x.keys.forEach(k=>inAny.add(k)));
+  const other=recs.filter(x=>!inAny.has(x.k));
+  const dates=[...new Set(recs.map(r=>r.d))].sort();
+  const sum=a=>a.reduce((x,r)=>x+r.a,0);
+  let h=`<div style="font-size:14px">「<b>${w}</b>」の合計：<b style="font-size:18px">${fmtA(sum(recs))}</b>（${recs.length}枚・${(sum(recs)/991.7).toFixed(1)}反）</div>`;
+  h+=`<h4>地区ごとの進み具合</h4><table><tr><th>地区</th><th>終了</th><th>全体</th><th>%</th></tr>`;
+  rows.sort((a,b)=>(a.r.name||'').localeCompare(b.r.name||'','ja',{numeric:true})).forEach(x=>{const p=x.tot?Math.round(x.done/x.tot*100):0;
+    h+=`<tr><td><span style="color:${x.r.color}">●</span> ${x.r.name||'（名称なし）'}<div class="bar"><div style="width:${p}%;background:${colorOf(w)}"></div></div></td><td>${fmtA(x.done)}<br><small>${x.dn}枚</small></td><td>${fmtA(x.tot)}<br><small>${x.n}枚</small></td><td><b>${p}%</b></td></tr>`});
+  if(other.length)h+=`<tr><td>地区の外</td><td>${fmtA(sum(other))}<br><small>${other.length}枚</small></td><td>—</td><td></td></tr>`;
+  h+=`</table>`;
+  h+=`<h4>日ごとの実績</h4><table><tr><th>日付</th><th>面積</th><th>枚数</th><th>反</th></tr>`;
+  dates.forEach(d=>{const a=recs.filter(r=>r.d===d);h+=`<tr><td>${md(d)}（${'日月火水木金土'[new Date(d).getDay()]}）</td><td><b>${fmtA(sum(a))}</b></td><td>${a.length}</td><td>${(sum(a)/991.7).toFixed(1)}</td></tr>`});
+  h+=`</table>`;
+  if(dates.length&&rows.length){h+=`<h4>日付×地区</h4><div style="overflow-x:auto"><table><tr><th>日付</th>${rows.map(x=>`<th>${x.r.name||'?'}</th>`).join('')}${other.length?'<th>地区外</th>':''}</tr>`;
+    dates.forEach(d=>{h+=`<tr><td>${md(d)}</td>`+rows.map(x=>{const v=sum(recs.filter(r=>r.d===d&&x.keys.has(r.k)));return `<td>${v?fmtA(v):''}</td>`}).join('')+(other.length?`<td>${fmtA(sum(other.filter(r=>r.d===d)))||''}</td>`:'')+`</tr>`});
+    h+=`</table></div>`}
+  const ws=[...new Set(LOG.map(r=>r.w))].filter(x=>x!==w);
+  if(ws.length)h+=`<h4>ほかの作業</h4>`+ws.map(x=>{const a=LOG.filter(r=>r.w===x);return `<div style="font-size:13px;padding:3px 0"><span style="color:${colorOf(x)}">■</span> ${x}：${fmtA(sum(a))}（${a.length}枚）</div>`}).join('');
+  if(!recs.length)h+=`<p style="color:#888;font-size:13px">まだ記録がありません。地図を拡大して区画をタップすると ✅ が付きます。</p>`;
+  $('wTitle').textContent=`作業実績：${w}`;$('wBody').innerHTML=h;$('wSheet').style.display='block';}
+$('wSum').onclick=summary;
+$('wCsv').onclick=()=>{const L=['日付,作業,地区,町,小字,地番,種別,面積(a),面積(反)'];
+  let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
+  const towns={};
+  LOG.slice().sort((a,b)=>a.d.localeCompare(b.d)||a.w.localeCompare(b.w)).forEach(r=>{let town='';layer.eachLayer(l=>{if(!town&&inPoly([r.lat,r.lng],l.feature.geometry))town=l.feature.properties.name});
+    const rg=regs.find(x=>x.id===r.rid);const nm=window.fudeNames&&fudeNames.get()[r.k]||{};
+    L.push([r.d,r.w,rg?rg.name:r.rname,town,nm.aza||r.aza,nm.chi||r.chi,r.t===1?'田':'畑',(r.a/100).toFixed(2),(r.a/991.7).toFixed(2)].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))});
+  const b=new Blob(['﻿'+L.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`作業実績_${today()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
+
+// ---- モード切替 ----
+function setMode(on){window.workMode=on;document.body.classList.toggle('wmode',on);$('wBar').style.display=on?'block':'none';
+  if(on){if(window.hideInfo)hideInfo();if((localStorage.getItem('tahara_farm')||'off')==='off'){const b=$('bFarm');b&&b.click()}
+    if(map.getZoom()<15)toast('地図を拡大すると区画をタップできます');status()}
+  redraw();}
+$('wEnd').onclick=()=>setMode(false);
+const btn=document.createElement('button');btn.textContent='作業';btn.style.background='#7a1f5c';btn.onclick=()=>setMode(!window.workMode);
+document.getElementById('btns').insertBefore(btn,document.getElementById('bDraw'));
+
+// ---- バックアップに含める ----
+window.workLog={get:()=>LOG,set:a=>{if(Array.isArray(a)){const m=new Map(LOG.map(r=>[r.w+'|'+r.k,r]));a.forEach(r=>m.set(r.w+'|'+r.k,r));LOG=[...m.values()];saveLog();redraw()}},types:()=>TYPES};
 })();
 </script>
 
