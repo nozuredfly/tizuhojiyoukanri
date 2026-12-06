@@ -251,6 +251,8 @@ apply();
 
 
 
+
+
 <!-- ===== 地区（圃場の呼び名ごとの範囲）機能 ===== -->
 <style>
 #drawBar{position:absolute;z-index:1002;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 10px);background:#2f5d46;color:#fff;border-radius:12px;padding:10px 12px;display:none;align-items:center;gap:8px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
@@ -307,6 +309,7 @@ apply();
     <button onclick="saveRegion()">保存</button>
     <button class="sub" onclick="redrawRegion()">形を描き直す</button>
     <button class="sub" onclick="bulkFromSheet()">中の区画に小字名</button>
+    <button class="sub" onclick="catFromSheet()">中の区画を区分</button>
     <button class="del" onclick="deleteRegion()">削除</button>
   </div>
 </div>
@@ -427,6 +430,7 @@ window.saveRegion=()=>{
   r.rows=[...$('fRows').querySelectorAll('.row')].map(d=>({variety:d.querySelector('.v').value.trim(),m2:(parseFloat(d.querySelector('.a').value)||0)*UNITS[unit].k})).filter(x=>x.variety||x.m2);
   r.updated=Date.now();delete r.isNew;save();render(r);editId=null;$('fSheet').style.display='none';
 };
+window.catFromSheet=()=>{const r=regions.find(x=>x.id===editId);if(!r)return;window.catBulk&&catBulk(r.coords,$('fName').value.trim()||r.name)};
 window.bulkFromSheet=()=>{const r=regions.find(x=>x.id===editId);if(!r)return;window.bulkName&&bulkName(r.coords,$('fName').value.trim()||r.name,$('fTown').value||r.town)};
 window.redrawRegion=()=>{const r=regions.find(x=>x.id===editId);if(!r)return;if(r.isNew){closeSheet();startDraw();return}const id=editId;editId=null;$('fSheet').style.display='none';startDraw(id)};
 window.deleteRegion=()=>{const r=regions.find(x=>x.id===editId);if(!r)return;if(!r.isNew&&!confirm(`「${r.name||'名称なし'}」を削除しますか？`))return;
@@ -454,10 +458,10 @@ const today=()=>new Date().toISOString().slice(0,10);
 window.exportCSV=()=>{const u=UNITS[unit].n;const L=[['町','地区名','品種',`面積(${u})`,'メモ'].join(',')];
   regions.forEach(r=>{const rows=(r.rows&&r.rows.length)?r.rows:[{variety:'',m2:0}];rows.forEach(x=>L.push([r.town,r.name,x.variety,(x.m2/UNITS[unit].k).toFixed(2),(r.memo||'').replace(/[\n,]/g,' ')].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')))});
   dl(`地区一覧_${today()}.csv`,'﻿'+L.join('\n'),'text/csv')};
-window.exportJSON=()=>dl(`地区データ_${today()}.json`,JSON.stringify({app:'tahara-town-map',v:2,saved:new Date().toISOString(),regions,fudeNames:window.fudeNames?fudeNames.get():{},workLog:window.workLog?workLog.get():[]},null,1),'application/json');
+window.exportJSON=()=>dl(`地区データ_${today()}.json`,JSON.stringify({app:'tahara-town-map',v:2,saved:new Date().toISOString(),regions,fudeNames:window.fudeNames?fudeNames.get():{},workLog:window.workLog?workLog.get():[],fudeCat:window.fudeCat?fudeCat.get():{}},null,1),'application/json');
 $('impFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());const rs=d.regions||d;if(!Array.isArray(rs))throw 0;
   const mode=regions.length?(confirm(`${rs.length}件を読み込みます。\nOK＝今のデータに追加（同じものは上書き）\nキャンセル＝やめる`)):true;if(!mode)return;
-  const m=new Map(regions.map(r=>[r.id,r]));rs.forEach(r=>m.set(r.id,r));regions=[...m.values()];save();renderAll();if(d.fudeNames&&window.fudeNames)fudeNames.set({...fudeNames.get(),...d.fudeNames});if(d.workLog&&window.workLog)workLog.set(d.workLog);openList();alert('読み込みました')}catch(_){alert('読み込めないファイルです')}e.target.value=''};
+  const m=new Map(regions.map(r=>[r.id,r]));rs.forEach(r=>m.set(r.id,r));regions=[...m.values()];save();renderAll();if(d.fudeNames&&window.fudeNames)fudeNames.set({...fudeNames.get(),...d.fudeNames});if(d.workLog&&window.workLog)workLog.set(d.workLog);if(d.fudeCat&&window.fudeCat)fudeCat.set({...fudeCat.get(),...d.fudeCat});openList();alert('読み込みました')}catch(_){alert('読み込めないファイルです')}e.target.value=''};
 })();
 </script>
 
@@ -507,16 +511,17 @@ function farmMode(){return localStorage.getItem('tahara_farm')||'off'}
 function refresh(){
   const want=new Set();
   const m=farmMode();
-  if(F&&fudeOn&&m!=='off'&&map.getZoom()>=MINZ){
+  const MZ=window.catMinZoom?catMinZoom():MINZ;
+  if(F&&fudeOn&&m!=='off'&&map.getZoom()>=MZ){
     const b=map.getBounds().pad(.2),x0=Math.floor(b.getWest()/0.005),x1=Math.floor(b.getEast()/0.005),y0=Math.floor(b.getSouth()/0.005),y1=Math.floor(b.getNorth()/0.005);
-    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)(grid.get(x+':'+y)||[]).forEach(i=>{const t=F.items[i].t;if(m==='both'||(m==='ta'&&t===1)||(m==='ha'&&t===2))want.add(i)});
+    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)(grid.get(x+':'+y)||[]).forEach(i=>{const t=F.items[i].t;if(window.catFilter&&!catFilter(F.items[i]))return;if(m==='both'||(m==='ta'&&t===1)||(m==='ha'&&t===2))want.add(i)});
   }
   shown.forEach((l,i)=>{if(!want.has(i)){rend._map&&l.remove();shown.delete(i)}});
   want.forEach(i=>{if(shown.has(i))return;const it=F.items[i],c=COL[it.t]||COL[2];
     const l=L.polygon(it.r,{renderer:rend,pane:'fude',color:c.c,weight:1,opacity:.9,fillColor:c.f,fillOpacity:.22});
-    l.on('click',e=>{L.DomEvent.stopPropagation(e);if(window.workTap&&workTap(it,l))return;showFude(it)});l.addTo(map);window.fudeDecorate&&fudeDecorate(it,l);window.workDecorate&&workDecorate(it,l);shown.set(i,l)});
+    l.on('click',e=>{L.DomEvent.stopPropagation(e);if(window.catTap&&catTap(it,l))return;if(window.workTap&&workTap(it,l))return;showFude(it)});l.addTo(map);window.fudeDecorate&&fudeDecorate(it,l);window.catDecorate&&catDecorate(it,l);window.workDecorate&&workDecorate(it,l);shown.set(i,l)});
   // 1枚ずつ表示しているときは100mメッシュを隠す
-  const on=F&&fudeOn&&map.getZoom()>=MINZ,pane=map.getPane('farm');if(pane)pane.style.display=on?'none':'';
+  const on=F&&fudeOn&&map.getZoom()>=MZ,pane=map.getPane('farm');if(pane)pane.style.display=on?'none':'';
   const sm=document.querySelector('#farmLegend small');if(sm&&!sm.dataset.fix)sm.textContent=on?'農水省 筆ポリゴン（1枚ずつ・タップで面積）':'100m四方ごとの大まかな位置（2021年）'+(F?'　拡大すると1枚ずつ表示':'');
 }
 let lastZ=map.getZoom();
@@ -531,7 +536,7 @@ document.addEventListener('click',e=>{if(e.target&&e.target.id==='bFarm')setTime
 function showFude(it){
   let town='';layer.eachLayer(l=>{if(!town&&inPoly([it.cy,it.cx],l.feature.geometry))town=l.feature.properties.name});it.town=town;window.fudeCurrent&&fudeCurrent(it);
   const c=COL[it.t]||COL[2];
-  $('infoBody').innerHTML=`<b style="color:${c.c}">${c.n}</b>　${town}<br>面積 <b style="font-size:16px;color:#222">${(it.a/100).toFixed(1)}a</b>（${Math.round(it.a).toLocaleString()}㎡・${(it.a/991.7).toFixed(2)}反）<div class="n">農水省 筆ポリゴン${F.year?'（'+F.year+'年）':''}・図形からの計算値</div>`+(window.fudeInfoExtra?fudeInfoExtra(it):'');
+  $('infoBody').innerHTML=`<b style="color:${c.c}">${c.n}</b>　${town}<br>面積 <b style="font-size:16px;color:#222">${(it.a/100).toFixed(1)}a</b>（${Math.round(it.a).toLocaleString()}㎡・${(it.a/991.7).toFixed(2)}反）<div class="n">農水省 筆ポリゴン${F.year?'（'+F.year+'年）':''}・図形からの計算値</div>`+(window.catInfoExtra?catInfoExtra(it):'')+(window.fudeInfoExtra?fudeInfoExtra(it):'');
   let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
   const rg=regs.find(r=>r.coords&&inRingLL(it.cy,it.cx,r.coords));
   if(rg)$('infoBody').insertAdjacentHTML('beforeend',`<button class="nb" style="background:${rg.color};margin-left:6px" onclick="openSheet('${rg.id}')">地区「${(rg.name||'名称なし').replace(/[<>'"]/g,'')}」</button>`);
@@ -748,7 +753,6 @@ q.placeholder='町名・地区名・小字・地番で検索';
 </script>
 
 
-
 <!-- ===== 作業実績（タップで✅・日別・地区別の面積集計） ===== -->
 <style>
 #wBar{position:absolute;z-index:1002;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 8px);background:#7a1f5c;color:#fff;border-radius:12px;padding:8px 10px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:14px}
@@ -878,6 +882,16 @@ function summary(){const {w}=cur();const recs=LOG.filter(r=>r.w===w);
     h+=`<tr><td><span style="color:${x.r.color}">●</span> ${x.r.name||'（名称なし）'}<div class="bar"><div style="width:${p}%;background:${colorOf(w)}"></div></div></td><td>${fmtA(x.done)}<br><small>${x.dn}枚</small></td><td>${fmtA(x.tot)}<br><small>${x.n}枚</small></td><td><b>${p}%</b></td></tr>`});
   if(other.length)h+=`<tr><td>地区の外</td><td>${fmtA(sum(other))}<br><small>${other.length}枚</small></td><td>—</td><td></td></tr>`;
   h+=`</table>`;
+  if(window.fudeCat){const CC=fudeCat.get(),CA=fudeCat.CAT,doneK=new Set(recs.map(r=>r.k));
+    const t={};fudeCat.ORDER.forEach(c=>t[c]=[0,0,0,0]);
+    Object.entries(CC).forEach(([k,v])=>{const x=t[v.c];if(!x)return;x[0]+=v.a||0;x[1]++;if(doneK.has(k)){const r=recs.find(q=>q.k===k);x[2]+=r?r.a:v.a||0;x[3]++}});
+    if(Object.keys(CC).length){h+=`<h4>区分ごとの進み具合</h4><table><tr><th>区分</th><th>終了</th><th>全体</th><th>%</th></tr>`;
+      fudeCat.ORDER.forEach(c=>{const x=t[c];if(!x[1])return;const p=Math.round(x[2]/x[0]*100)||0;
+        h+=`<tr><td><span style="color:${CA[c].c}">■</span> ${CA[c].n}<div class="bar"><div style="width:${p}%;background:${CA[c].c}"></div></div></td><td>${fmtA(x[2])}<br><small>${x[3]}枚</small></td><td>${fmtA(x[0])}<br><small>${x[1]}枚</small></td><td><b>${p}%</b></td></tr>`});
+      h+=`</table>`;
+      const cu={};Object.entries(CC).forEach(([k,v])=>{if(!v.cust)return;const x=cu[v.cust]=cu[v.cust]||{c:v.c,a:0,n:0,d:0};x.a+=v.a||0;x.n++;if(doneK.has(k))x.d+=v.a||0});
+      if(Object.keys(cu).length){h+=`<h4>お客様ごと</h4><table><tr><th>お客様</th><th>終了</th><th>全体</th><th>%</th></tr>`;
+        Object.entries(cu).sort((a,b)=>a[0].localeCompare(b[0],'ja')).forEach(([n,x])=>{h+=`<tr><td><span style="color:${CA[x.c].c}">■</span> ${n}</td><td>${fmtA(x.d)}</td><td>${fmtA(x.a)}<br><small>${x.n}枚</small></td><td><b>${Math.round(x.d/x.a*100)||0}%</b></td></tr>`});h+=`</table>`}}}
   h+=`<h4>日ごとの実績</h4><table><tr><th>日付</th><th>面積</th><th>枚数</th><th>反</th></tr>`;
   dates.forEach(d=>{const a=recs.filter(r=>r.d===d);h+=`<tr><td>${md(d)}（${'日月火水木金土'[new Date(d).getDay()]}）</td><td><b>${fmtA(sum(a))}</b></td><td>${a.length}</td><td>${(sum(a)/991.7).toFixed(1)}</td></tr>`});
   h+=`</table>`;
@@ -904,9 +918,9 @@ $('wSend').onclick=async()=>{
   if(sending)return;sending=true;$('wSend').textContent='送信中…';
   const towns=r=>{let t='';layer.eachLayer(l=>{if(!t&&inPoly([r.lat,r.lng],l.feature.geometry))t=l.feature.properties.name});return t};
   let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
-  const nm=window.fudeNames?fudeNames.get():{};
+  const nm=window.fudeNames?fudeNames.get():{},CC=window.fudeCat?fudeCat.get():{},CA=window.fudeCat?fudeCat.CAT:{};
   const body={key:CFG.key||'',del,recs:recs.map(r=>{const rg=regs.find(x=>x.id===r.rid),n=nm[r.k]||{};
-    return {id:r.id,d:r.d,w:r.w,worker:r.worker||CFG.worker||'',region:rg?rg.name:(r.rname||''),town:towns(r),aza:n.aza||r.aza||'',chi:n.chi||r.chi||'',t:r.t,a:r.a,lat:r.lat,lng:r.lng,ts:r.ts}})};
+    const cv=CC[r.k]||{};return {id:r.id,d:r.d,w:r.w,cat:window.fudeCat?fudeCat.label(cv):'',cust:cv.cust||'',worker:r.worker||CFG.worker||'',region:rg?rg.name:(r.rname||''),town:towns(r),aza:n.aza||r.aza||'',chi:n.chi||r.chi||'',t:r.t,a:r.a,lat:r.lat,lng:r.lng,ts:r.ts}})};
   try{
     const res=await fetch(CFG.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
     const j=await res.json();
@@ -917,16 +931,16 @@ $('wSend').onclick=async()=>{
   }catch(e){alert('記録できませんでした：'+(e.message||e)+'\n電波の良い所でもう一度「記録」を押してください。チェックはスマホに残っています。')}
   sending=false;status();
 };
-$('wCsv').onclick=()=>{const L=['日付,作業,地区,町,小字,地番,種別,面積(a),面積(反)'];
+$('wCsv').onclick=()=>{const L=['日付,作業,区分,お客様,地区,町,小字,地番,種別,面積(a),面積(反)'];const CC=window.fudeCat?fudeCat.get():{},CA=window.fudeCat?fudeCat.CAT:{};
   let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
   const towns={};
   LOG.slice().sort((a,b)=>a.d.localeCompare(b.d)||a.w.localeCompare(b.w)).forEach(r=>{let town='';layer.eachLayer(l=>{if(!town&&inPoly([r.lat,r.lng],l.feature.geometry))town=l.feature.properties.name});
     const rg=regs.find(x=>x.id===r.rid);const nm=window.fudeNames&&fudeNames.get()[r.k]||{};
-    L.push([r.d,r.w,rg?rg.name:r.rname,town,nm.aza||r.aza,nm.chi||r.chi,r.t===1?'田':'畑',(r.a/100).toFixed(2),(r.a/991.7).toFixed(2)].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))});
+    const cv=CC[r.k]||{};L.push([r.d,r.w,window.fudeCat?fudeCat.label(cv):'',cv.cust||'',rg?rg.name:r.rname,town,nm.aza||r.aza,nm.chi||r.chi,r.t===1?'田':'畑',(r.a/100).toFixed(2),(r.a/991.7).toFixed(2)].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))});
   const b=new Blob(['﻿'+L.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`作業実績_${today()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
 
 // ---- モード切替 ----
-function setMode(on){window.workMode=on;document.body.classList.toggle('wmode',on);$('wBar').style.display=on?'block':'none';
+function setMode(on){if(on&&window.catModeOff)catModeOff();window.workMode=on;document.body.classList.toggle('wmode',on);$('wBar').style.display=on?'block':'none';
   if(on){if(window.hideInfo)hideInfo();if((localStorage.getItem('tahara_farm')||'off')==='off'){const b=$('bFarm');b&&b.click()}
     if(map.getZoom()<15)toast('地図を拡大すると区画をタップできます');status()}
   redraw();}
@@ -936,6 +950,197 @@ document.getElementById('btns').insertBefore(btn,document.getElementById('bDraw'
 
 // ---- バックアップに含める ----
 window.workLog={get:()=>LOG,set:a=>{if(Array.isArray(a)){const m=new Map(LOG.map(r=>[r.w+'|'+r.k,r]));a.forEach(r=>m.set(r.w+'|'+r.k,r));LOG=[...m.values()];saveLog();redraw()}},types:()=>TYPES};
+})();
+</script>
+
+
+
+<!-- ===== 圃場の区分（会社田・会社畑・セット・単品・菜の花エコ／新規・解約・台帳） ===== -->
+<style>
+#cBar{position:absolute;z-index:1002;left:6px;right:6px;top:calc(env(safe-area-inset-top) + 8px);background:#333;color:#fff;border-radius:12px;padding:8px 10px;display:none;box-shadow:0 2px 8px rgba(0,0,0,.35);font-size:14px}
+#cBar .r{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+#cBar .ch{border:3px solid transparent;border-radius:9px;padding:5px 6px;font-size:12px;font-weight:bold;color:#222}
+#cBar .ch.on{border-color:#fff;box-shadow:0 0 0 2px #000 inset}
+#cBar input[type=text]{flex:1;min-width:120px;font-size:16px;padding:6px 8px;border-radius:8px;border:none}
+#cBar button.e{border:none;border-radius:8px;padding:6px 10px;font-size:13px;font-weight:bold;background:#fff;color:#333}
+#cBar label{font-size:13px;display:flex;align-items:center;gap:4px;white-space:nowrap}
+#cBar label.nw{background:#ff2d55;border-radius:8px;padding:4px 8px;font-weight:bold}
+#cBar .st{margin-top:6px;font-size:12px;line-height:1.5}
+body.cmode #top,body.cmode #farmLegend{display:none}
+body.printing #cBar{display:none!important}
+.nwl{background:#ff2d55!important;color:#fff!important;border:none!important;box-shadow:none!important;padding:0 3px!important;font-size:10px;font-weight:bold;border-radius:4px!important}
+.nwl:before{display:none}
+#lgSheet table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}
+#lgSheet th,#lgSheet td{border-bottom:1px solid #eee;padding:6px 4px;text-align:right;white-space:nowrap}
+#lgSheet th:first-child,#lgSheet td:first-child{text-align:left;white-space:normal}
+#lgSheet th{background:#f3f3f3}
+#lgSheet tr.tot td{font-weight:bold;background:#fffbe6}
+#lgSheet h4{margin:14px 0 2px;font-size:15px;color:#333}
+#lgSheet .cx{border:none;border-radius:6px;padding:4px 8px;background:#fdeaea;color:#c00;font-weight:bold;font-size:12px}
+</style>
+<div id="cBar">
+  <div class="r" id="cChips"></div>
+  <div class="r" style="margin-top:6px">
+    <label class="nw"><input type="checkbox" id="cNew"> 新規</label>
+    <input type="text" id="cCust" list="custList" placeholder="お客様名"><datalist id="custList"></datalist>
+  </div>
+  <div class="r" style="margin-top:6px">
+    <label><input type="checkbox" id="cOnly"> 区分のみ表示</label>
+    <button class="e" id="cLedger">台帳・集計</button>
+    <button class="e" id="cEnd">終了</button>
+  </div>
+  <div class="st" id="cStat"></div>
+</div>
+<div class="sheet" id="lgSheet">
+  <button class="x" onclick="document.getElementById('lgSheet').style.display='none'">×</button>
+  <h3>圃場台帳・集計</h3>
+  <div id="lgBody"></div>
+  <div class="bt">
+    <button id="lgSend">スプレッドシートへ送る</button>
+    <button class="sub" id="lgCsv">CSV書き出し</button>
+  </div>
+  <div class="bt">
+    <button class="sub" id="lgNewOff">新規マークを全部外す</button>
+    <button class="del" id="lgReset">区分を全部リセット</button>
+  </div>
+</div>
+<script>
+(()=>{
+const KEY='tahara_fude_cat',OKEY='tahara_cat_only',HKEY='tahara_cat_cancel';
+const CAT={1:{n:'会社（田）',s1:'会社田',c:'#ffcc00',s:'#a07800'},4:{n:'会社（畑）',s1:'会社畑',c:'#ff8c1a',s:'#a85400'},
+           2:{n:'セット',s1:'セット',c:'#34c759',s:'#1b7a35',cust:1},3:{n:'単品',s1:'単品',c:'#2f8cff',s:'#1456b0',cust:1},
+           5:{n:'菜の花エコ',s1:'菜の花',c:'#b65fe0',s:'#6d2a91',cust:1}};
+const ORDER=[1,4,2,3,5];
+const $=id=>document.getElementById(id);
+let C={};try{C=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){C={}}
+let H=[];try{H=JSON.parse(localStorage.getItem(HKEY)||'[]')}catch(e){H=[]}
+const save=()=>localStorage.setItem(KEY,JSON.stringify(C));
+const saveH=()=>localStorage.setItem(HKEY,JSON.stringify(H));
+const keyOf=it=>it.cy.toFixed(6)+','+it.cx.toFixed(6);
+const today=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10)};
+const fa=m2=>(m2/100).toLocaleString(undefined,{maximumFractionDigits:1})+'a';
+const fha=m2=>(m2/10000).toFixed(2)+'ha';
+let pick=1;window.catMode=false;
+let only=localStorage.getItem(OKEY)==='1';$('cOnly').checked=only;
+
+$('cChips').innerHTML=ORDER.map(c=>`<button class="ch" data-c="${c}" style="background:${CAT[c].c}">${CAT[c].s1}</button>`).join('')+`<button class="ch" data-c="0" style="background:#eee">消す</button>`;
+
+// ---- 公開（ほかの機能から使う） ----
+window.fudeCat={get:()=>C,set:o=>{C=o||{};save();window.fudeRefresh&&fudeRefresh(true)},of:it=>C[keyOf(it)]||null,CAT,ORDER,
+  label:v=>v&&CAT[v.c]?CAT[v.c].n+(v.nw?'・新規':''):''};
+window.catFilter=it=>!only||!!C[keyOf(it)];
+window.catMinZoom=()=>only?13:15;
+window.catDecorate=(it,l)=>{const v=C[keyOf(it)];if(!v)return;const c=CAT[v.c];if(!c)return;
+  l.setStyle(v.nw?{color:'#ff2d55',weight:3.5,fillColor:c.c,fillOpacity:.5}:{color:c.s,weight:2,fillColor:c.c,fillOpacity:.5});
+  if(v.nw&&map.getZoom()>=16&&!l.getTooltip())l.bindTooltip('新',{permanent:true,direction:'center',className:'nwl'})};
+window.catInfoExtra=it=>{const v=C[keyOf(it)];if(!v)return '';const c=CAT[v.c];
+  return `<div style="margin-top:4px"><span style="background:${c.c};color:#222;border-radius:6px;padding:1px 8px;font-weight:bold">${c.n}</span>${v.nw?' <span style="background:#ff2d55;color:#fff;border-radius:6px;padding:1px 6px;font-weight:bold">新規</span>':''} ${v.cust||''}</div>`};
+
+// ---- タップで区分 ----
+const curCust=()=>CAT[pick]&&CAT[pick].cust?$('cCust').value.trim():'';
+window.catTap=(it,l)=>{if(!window.catMode)return false;const k=keyOf(it),v=C[k],nw=$('cNew').checked;
+  if(pick===0||(v&&v.c===pick&&!!v.nw===nw&&(v.cust||'')===curCust()))delete C[k];
+  else C[k]={c:pick,cust:curCust(),nw,a:Math.round(it.a),t:it.t,lat:+it.cy.toFixed(6),lng:+it.cx.toFixed(6),since:(v&&v.c===pick&&v.since)||today()};
+  save();window.fudeRefresh&&fudeRefresh(true);stat();return true};
+
+// ---- 集計 ----
+function calc(){
+  const cat={};ORDER.forEach(c=>cat[c]={n:0,a:0,ta:0,ha:0,nn:0,na:0,cust:new Set(),ncust:new Set()});
+  const cust={};
+  Object.values(C).forEach(v=>{const x=cat[v.c];if(!x)return;const a=v.a||0;
+    x.n++;x.a+=a;if(v.t===1)x.ta+=a;else x.ha+=a;if(v.nw){x.nn++;x.na+=a;if(v.cust)x.ncust.add(v.cust)}if(v.cust)x.cust.add(v.cust);
+    if(v.cust){const id=v.c+'|'+v.cust,y=cust[id]=cust[id]||{c:v.c,name:v.cust,n:0,a:0,nw:false};y.n++;y.a+=a;if(v.nw)y.nw=true}});
+  return {cat,cust:Object.values(cust).sort((a,b)=>a.c-b.c||a.name.localeCompare(b.name,'ja'))};
+}
+function stat(){const {cat}=calc();
+  $('cStat').innerHTML=ORDER.map(c=>`<span style="color:${CAT[c].c}">■</span>${CAT[c].s1} ${cat[c].n}枚 ${fa(cat[c].a)}`).join('　')+
+   `<br>${pick===0?'タップした区画の区分を消します':'タップで「'+CAT[pick].n+'」'+($('cNew').checked?'＋新規':'')+'に。同じ内容でもう一度タップすると解除'}`;
+  $('custList').innerHTML=[...new Set(Object.values(C).map(v=>v.cust).filter(Boolean))].map(v=>`<option value="${v}">`).join('');}
+$('cChips').querySelectorAll('.ch').forEach(b=>b.onclick=()=>{pick=+b.dataset.c;$('cChips').querySelectorAll('.ch').forEach(x=>x.classList.toggle('on',x===b));
+  $('cCust').style.display=(CAT[pick]&&CAT[pick].cust)?'':'none';$('cCust').placeholder=pick===5?'菜の花エコの依頼者名（任意）':'お客様名';stat()});
+$('cChips').querySelector('.ch[data-c="1"]').classList.add('on');$('cCust').style.display='none';
+$('cNew').onchange=stat;
+$('cOnly').onchange=e=>{only=e.target.checked;localStorage.setItem(OKEY,only?'1':'0');window.fudeRefresh&&fudeRefresh(true)};
+
+// ---- 台帳・集計画面 ----
+function ledger(){const {cat,cust}=calc();
+  const row=(lab,x,color,showCust)=>`<tr><td>${color?`<span style="color:${color}">■</span> `:''}${lab}</td><td>${x.n}</td><td>${showCust?x.cust.size+'軒':'—'}</td><td>${fa(x.a)}</td><td>${fha(x.a)}</td></tr>`;
+  let h=`<h4>区分ごと</h4><table><tr><th>区分</th><th>枚数</th><th>軒数</th><th>面積</th><th>ha</th></tr>`;
+  ORDER.forEach(c=>{h+=row(CAT[c].n,cat[c],CAT[c].c,CAT[c].cust)});
+  const co={n:cat[1].n+cat[4].n,a:cat[1].a+cat[4].a,cust:new Set()};
+  const all={n:0,a:0,cust:new Set()};ORDER.forEach(c=>{all.n+=cat[c].n;all.a+=cat[c].a;cat[c].cust.forEach(x=>all.cust.add(c+x))});
+  h+=`<tr class="tot"><td>会社 合計（田＋畑）</td><td>${co.n}</td><td>—</td><td>${fa(co.a)}</td><td>${fha(co.a)}</td></tr>`;
+  h+=`<tr class="tot"><td>全体 合計</td><td>${all.n}</td><td>${all.cust.size}軒</td><td>${fa(all.a)}</td><td>${fha(all.a)}</td></tr></table>`;
+  h+=`<h4><span style="background:#ff2d55;color:#fff;border-radius:6px;padding:0 6px">新規</span>（今期の新しい契約）</h4><table><tr><th>区分</th><th>枚数</th><th>軒数</th><th>面積</th><th>ha</th></tr>`;
+  let nt={n:0,a:0,k:0};
+  ORDER.forEach(c=>{const x=cat[c];if(!x.nn)return;nt.n+=x.nn;nt.a+=x.na;nt.k+=x.ncust.size;h+=`<tr><td><span style="color:${CAT[c].c}">■</span> ${CAT[c].n}</td><td>${x.nn}</td><td>${CAT[c].cust?x.ncust.size+'軒':'—'}</td><td>${fa(x.na)}</td><td>${fha(x.na)}</td></tr>`});
+  h+=nt.n?`<tr class="tot"><td>新規 合計</td><td>${nt.n}</td><td>${nt.k}軒</td><td>${fa(nt.a)}</td><td>${fha(nt.a)}</td></tr></table>`:`<tr><td colspan="5" style="text-align:left;color:#888">新規の圃場はまだありません</td></tr></table>`;
+  h+=`<h4>田・畑の内訳</h4><table><tr><th>区分</th><th>田</th><th>畑</th></tr>`+ORDER.map(c=>`<tr><td><span style="color:${CAT[c].c}">■</span> ${CAT[c].n}</td><td>${fa(cat[c].ta)}</td><td>${fa(cat[c].ha)}</td></tr>`).join('')+`</table>`;
+  h+=`<h4>お客様ごと（解約するとその方の圃場の区分が消えます）</h4><table><tr><th>お客様</th><th>枚数</th><th>面積</th><th></th></tr>`;
+  h+=cust.length?cust.map((x,i)=>`<tr><td><span style="color:${CAT[x.c].c}">■</span> ${x.name}<br><small>${CAT[x.c].n}${x.nw?'・新規':''}</small></td><td>${x.n}</td><td>${fa(x.a)}</td><td><button class="cx" data-i="${i}">解約</button></td></tr>`).join(''):`<tr><td colspan="4" style="text-align:left;color:#888">お客様名の付いた圃場はまだありません</td></tr>`;
+  h+=`</table>`;
+  if(H.length)h+=`<h4>解約の履歴</h4><table><tr><th>解約日</th><th>お客様</th><th>枚数</th><th>面積</th></tr>`+H.slice().reverse().map(x=>`<tr><td>${x.d}</td><td style="text-align:left">${x.name}<br><small>${x.cat}</small></td><td>${x.n}</td><td>${fa(x.a)}</td></tr>`).join('')+`</table>`;
+  h+=`<p style="font-size:12px;color:#888">面積は筆ポリゴンの図形から計算した値です。会社の圃場は「軒数」の代わりに枚数で数えています。</p>`;
+  $('lgBody').innerHTML=h;
+  $('lgBody').querySelectorAll('.cx').forEach(b=>b.onclick=()=>cancelCust(cust[+b.dataset.i]));
+  $('lgSheet').style.display='block';
+}
+function cancelCust(x){if(!x)return;
+  if(!confirm(`「${x.name}」さん（${CAT[x.c].n}・${x.n}枚・${fa(x.a)}）を解約します。\nこの方の圃場の区分を消して、解約履歴に残します。よろしいですか？`))return;
+  const d=(prompt('解約日（例：2026-12-06）',today())||'').trim()||today();
+  Object.keys(C).forEach(k=>{const v=C[k];if(v.c===x.c&&v.cust===x.name)delete C[k]});
+  H.push({d,name:x.name,cat:CAT[x.c].n,n:x.n,a:x.a});save();saveH();window.fudeRefresh&&fudeRefresh(true);stat();ledger();
+}
+$('cLedger').onclick=ledger;
+$('lgNewOff').onclick=()=>{const n=Object.values(C).filter(v=>v.nw).length;if(!n){alert('新規マークの圃場はありません');return}
+  if(!confirm(`新規マークを ${n}枚 から外します（区分はそのまま残ります）。\n年度が変わったときに使います。よろしいですか？`))return;
+  Object.values(C).forEach(v=>{delete v.nw});save();window.fudeRefresh&&fudeRefresh(true);stat();ledger()};
+$('lgReset').onclick=()=>{const n=Object.keys(C).length;if(!n)return;
+  if(!confirm(`区分（会社・セット・単品・菜の花エコ・新規）を ${n}枚 すべて消します。\n念のため先に「地区」→「バックアップ」で保存しておくのがおすすめです。\n本当に消しますか？`))return;
+  if(!confirm('もう一度確認します。すべての区分を消してよろしいですか？'))return;
+  C={};save();window.fudeRefresh&&fudeRefresh(true);stat();ledger()};
+
+// ---- 圃場の一覧データ（CSV・スプレッドシート用） ----
+function rows(){const nm=window.fudeNames?fudeNames.get():{};
+  return Object.entries(C).filter(([k,v])=>CAT[v.c]).map(([k,v])=>{let town='';layer.eachLayer(l=>{if(!town&&inPoly([v.lat,v.lng],l.feature.geometry))town=l.feature.properties.name});
+    const n=nm[k]||{};return {k,cat:CAT[v.c].n,cust:v.cust||'',nw:!!v.nw,since:v.since||'',town,aza:n.aza||'',chi:n.chi||'',t:v.t===1?'田':v.t===2?'畑':'',a:v.a||0,lat:v.lat,lng:v.lng}})
+  .sort((a,b)=>a.cat.localeCompare(b.cat,'ja')||a.cust.localeCompare(b.cust,'ja')||a.town.localeCompare(b.town,'ja'));}
+$('lgCsv').onclick=()=>{const L=['区分,お客様,新規,登録日,町,小字,地番,田畑,面積(a),面積(反),緯度,経度'];
+  rows().forEach(r=>L.push([r.cat,r.cust,r.nw?'新規':'',r.since,r.town,r.aza,r.chi,r.t,(r.a/100).toFixed(2),(r.a/991.7).toFixed(2),r.lat,r.lng].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')));
+  const b=new Blob(['﻿'+L.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`圃場台帳_${today()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
+$('lgSend').onclick=async()=>{let cfg={};try{cfg=JSON.parse(localStorage.getItem('tahara_work_cfg')||'{}')}catch(_){}
+  if(!cfg.url){alert('スプレッドシートの送り先が未設定です。「作業」→「記録」で設定してください。');return}
+  const {cat}=calc();
+  const body={type:'ledger',key:cfg.key||'',by:cfg.worker||'',rows:rows(),cancel:H,order:ORDER.map(c=>({name:CAT[c].n,cust:!!CAT[c].cust,company:c===1||c===4}))};
+  $('lgSend').textContent='送信中…';
+  try{const r=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});const j=await r.json();
+    if(!j.ok)throw new Error(j.error||'エラー');if(j.ledger===undefined)throw new Error('GASが古い版です。新しい「コード.gs」に入れ替えて「新バージョン」でデプロイしてください');
+    alert(`スプレッドシートに送りました（圃場 ${j.ledger}枚）。\n「圃場台帳」「圃場集計」シートを確認してください。`)}
+  catch(e){alert('送れませんでした：'+(e.message||e))}
+  $('lgSend').textContent='スプレッドシートへ送る';};
+
+// ---- モード切替 ----
+function setMode(on){
+  if(on&&window.workMode){const b=document.getElementById('wEnd');b&&b.click()}
+  window.catMode=on;document.body.classList.toggle('cmode',on);$('cBar').style.display=on?'block':'none';
+  if(on){window.hideInfo&&hideInfo();if((localStorage.getItem('tahara_farm')||'off')==='off'){const b=$('bFarm');b&&b.click()}stat()}
+  window.fudeRefresh&&fudeRefresh(true);}
+$('cEnd').onclick=()=>setMode(false);
+window.catModeOff=()=>{if(window.catMode)setMode(false)};
+const btn=document.createElement('button');btn.textContent='区分';btn.style.background='#555';btn.onclick=()=>setMode(!window.catMode);
+document.getElementById('btns').insertBefore(btn,document.getElementById('bDraw'));
+
+// ---- 地区の中をまとめて区分 ----
+window.catBulk=(coords,regionName)=>{
+  if(!window.fudeItemsIn){alert('区画データがありません');return}
+  const its=fudeItemsIn(coords);if(!its.length){alert('この地区の中に区画がありません');return}
+  const a=prompt(`地区「${regionName||''}」の中の区画 ${its.length}枚を区分します。番号を入れてください：\n1＝会社（田）黄\n4＝会社（畑）オレンジ\n2＝セット 緑\n3＝単品 青\n5＝菜の花エコ 紫\n0＝区分を消す`,'1');
+  if(a===null)return;const c=+a;if(![0,1,2,3,4,5].includes(c)){alert('0〜5の番号を入れてください');return}
+  let cust='',nw=false;
+  if(c){if(CAT[c].cust)cust=(prompt('お客様名（空欄でもOK）','')||'').trim();nw=confirm('今期の「新規」契約ですか？\nOK＝新規　キャンセル＝新規ではない')}
+  its.forEach(it=>{const k=keyOf(it);if(c===0)delete C[k];else C[k]={c,cust,nw,a:Math.round(it.a),t:it.t,lat:+it.cy.toFixed(6),lng:+it.cx.toFixed(6),since:today()}});
+  save();window.fudeRefresh&&fudeRefresh(true);alert(c===0?`${its.length}枚の区分を消しました`:`${its.length}枚を「${CAT[c].n}${nw?'・新規':''}」にしました`);
+};
 })();
 </script>
 
