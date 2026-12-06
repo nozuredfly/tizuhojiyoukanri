@@ -253,6 +253,7 @@ apply();
 
 
 
+
 <!-- ===== 地区（圃場の呼び名ごとの範囲）機能 ===== -->
 <style>
 #drawBar{position:absolute;z-index:1002;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 10px);background:#2f5d46;color:#fff;border-radius:12px;padding:10px 12px;display:none;align-items:center;gap:8px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
@@ -360,6 +361,7 @@ function render(r){
   fLayer.addLayer(pg);lyr[r.id]=pg;
 }
 function renderAll(){fLayer.clearLayers();for(const k in lyr)delete lyr[k];regions.forEach(render)}
+window.fieldsSet=arr=>{regions=Array.isArray(arr)?arr:[];save();renderAll()};
 renderAll();
 
 // ---- 手描き ----
@@ -697,7 +699,7 @@ window.fudeDecorate=(it,l)=>{const n=N[keyOf(it)];if(!n)return;
 // 区画タップ時の情報に名前と編集ボタンを追加
 window.fudeInfoExtra=(it)=>{const n=N[keyOf(it)];
   return (n?`<div style="margin-top:4px;font-size:15px"><b style="color:#0b5d2a">${label(n)}</b>${n.memo?`<div class="n">${n.memo}</div>`:''}</div>`:'')+
-    `<button class="nb" onclick="openName()">${n?'名前・地番を直す':'名前・地番を付ける'}</button>`;};
+    `<button class="nb nbn" onclick="openName()">${n?'名前・地番を直す':'名前・地番を付ける'}</button>`;};
 let cur=null;
 window.fudeCurrent=it=>{cur=it};
 window.openName=()=>{if(!cur)return;const n=N[keyOf(cur)]||{};
@@ -794,6 +796,7 @@ body.wmode #top,body.printing #wBar,body.printing #wToast,body.wmode #farmLegend
   <input id="cWorker" placeholder="例：nozu">
   <label>合言葉（GASで設定した場合だけ）</label>
   <input id="cKey" placeholder="空欄でOK">
+  <label style="display:flex;align-items:center;gap:8px;font-size:15px;color:#222;margin-top:12px"><input type="checkbox" id="cAdmin" style="width:auto;transform:scale(1.4)"> この端末は<b>管理者</b>（区分・地区・小字を編集して、みんなに共有する）</label>
   <div class="ref" id="cMsg"></div>
   <div class="bt"><button id="cSave">保存</button><button class="sub" id="cTest">接続テスト</button></div>
 </div>
@@ -824,6 +827,12 @@ let DEL=[];try{DEL=JSON.parse(localStorage.getItem(DKEY)||'[]')}catch(e){DEL=[]}
 let CFG={};try{CFG=JSON.parse(localStorage.getItem(CKEY)||'{}')}catch(e){CFG={}}
 const saveDel=()=>localStorage.setItem(DKEY,JSON.stringify(DEL));
 LOG.forEach(r=>{if(!r.id)r.id=r.w+'|'+r.k});
+let REMOTE=[];try{REMOTE=JSON.parse(localStorage.getItem('tahara_work_remote')||'[]')}catch(e){REMOTE=[]}
+const ALL=()=>{const ids=new Set(LOG.map(r=>r.id)),del=new Set(DEL);return LOG.concat(REMOTE.filter(r=>!ids.has(r.id)&&!del.has(r.id)))};
+async function pullWork(){if(!CFG.url)return;try{const r=await fetch(CFG.url+(CFG.url.includes('?')?'&':'?')+'get=work',{cache:'no-store'});const j=await r.json();
+  if(!j.ok||!Array.isArray(j.rows))return;REMOTE=j.rows.map(x=>({id:String(x[0]),d:String(x[1]),w:x[2],worker:x[3],a:+x[4]*100,t:x[5]==='田'?1:2,lat:+x[6],lng:+x[7],k:(+x[6]).toFixed(6)+','+(+x[7]).toFixed(6),remote:true}));
+  localStorage.setItem('tahara_work_remote',JSON.stringify(REMOTE));if(window.workMode)redraw()}catch(e){}}
+window.workPull=pullWork;
 let sel={};try{sel=JSON.parse(localStorage.getItem(SKEY)||'{}')}catch(e){}
 window.workMode=false;
 
@@ -837,9 +846,9 @@ $('wWork').onchange=()=>{if($('wWork').value==='__add'){const n=(prompt('追加�
 $('wDate').onchange=()=>status();
 
 // ---- 区画の見た目（作業モード中） ----
-window.workDecorate=(it,l)=>{if(!window.workMode)return;const w=cur().w,rec=LOG.find(r=>r.w===w&&r.k===keyOf(it));if(!rec)return;
+window.workDecorate=(it,l)=>{if(!window.workMode)return;const w=cur().w,rec=ALL().find(r=>r.w===w&&r.k===keyOf(it));if(!rec)return;
   const c=colorOf(w);l.setStyle({color:c,weight:2.5,fillColor:c,fillOpacity:.55});
-  if(map.getZoom()>=16){l.unbindTooltip();l.bindTooltip('✅'+md(rec.d),{permanent:true,direction:'center',className:'wl'})}};
+  if(map.getZoom()>=16){l.unbindTooltip();l.bindTooltip('✅'+md(rec.d)+(rec.remote&&rec.worker?' '+rec.worker:''),{permanent:true,direction:'center',className:'wl'})}};
 function redraw(){window.fudeRefresh&&fudeRefresh(true);status()}
 
 // ---- タップでチェック ----
@@ -849,6 +858,7 @@ function regionOf(it){let regs=[];try{regs=JSON.parse(localStorage.getItem('taha
   return regs.find(r=>r.coords&&inR(it.cy,it.cx,r.coords))||null}
 window.workTap=(it,l)=>{if(!window.workMode)return false;
   const {d,w}=cur(),k=keyOf(it),i=LOG.findIndex(r=>r.w===w&&r.k===k);
+  if(i<0){const rr=ALL().find(r=>r.w===w&&r.k===k&&r.remote);if(rr){toast(`${rr.worker||'ほかの人'}さんが ${md(rr.d)} に記録済みです`);return true}}
   if(i>=0){const r=LOG[i];
     if(r.d!==d&&!confirm(`この区画は ${md(r.d)} に「${w}」済みです。\nチェックを外しますか？`))return true;
     if(r.sent){DEL.push(r.id);saveDel()}LOG.splice(i,1);saveLog();toast(`取り消し ${fmtA(it.a)}`);}
@@ -860,14 +870,14 @@ window.workTap=(it,l)=>{if(!window.workMode)return false;
 
 // ---- 状況表示 ----
 function status(){if(!window.workMode)return;const {d,w}=cur();
-  const all=LOG.filter(r=>r.w===w),day=all.filter(r=>r.d===d);
+  const all=ALL().filter(r=>r.w===w),day=all.filter(r=>r.d===d);
   const s=a=>a.reduce((x,r)=>x+r.a,0);
   const un=LOG.filter(r=>!r.sent).length+DEL.length;
   $('wStat').innerHTML=`${md(d)}：<b>${fmtA(s(day))}</b>（${day.length}枚）　「${w}」累計：<b>${fmtA(s(all))}</b>（${all.length}枚）`+(un?`<br>📤 日報に未記録：${un}件`:(LOG.length?'<br>✅ 日報に記録済み':''));
   $('wSend').textContent=un?`記録(${un})`:'記録';}
 
 // ---- 集計 ----
-function summary(){const {w}=cur();const recs=LOG.filter(r=>r.w===w);
+function summary(){const {w}=cur();const recs=ALL().filter(r=>r.w===w);
   let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
   // 地区ごと：全体面積（区画）と完了面積
   const rows=regs.map(r=>{const its=window.fudeItemsIn?fudeItemsIn(r.coords):[];const keys=new Set(its.map(keyOf));
@@ -876,7 +886,8 @@ function summary(){const {w}=cur();const recs=LOG.filter(r=>r.w===w);
   const other=recs.filter(x=>!inAny.has(x.k));
   const dates=[...new Set(recs.map(r=>r.d))].sort();
   const sum=a=>a.reduce((x,r)=>x+r.a,0);
-  let h=`<div style="font-size:14px">「<b>${w}</b>」の合計：<b style="font-size:18px">${fmtA(sum(recs))}</b>（${recs.length}枚・${(sum(recs)/991.7).toFixed(1)}反）</div>`;
+  const ws2=[...new Set(recs.map(r=>r.worker).filter(Boolean))];
+  let h=`<div style="font-size:14px">「<b>${w}</b>」の合計（${ws2.length>1?ws2.join('・')+'の分を含む':'この端末'}）：<b style="font-size:18px">${fmtA(sum(recs))}</b>（${recs.length}枚・${(sum(recs)/991.7).toFixed(1)}反）</div>`;
   h+=`<h4>地区ごとの進み具合</h4><table><tr><th>地区</th><th>終了</th><th>全体</th><th>%</th></tr>`;
   rows.sort((a,b)=>(a.r.name||'').localeCompare(b.r.name||'','ja',{numeric:true})).forEach(x=>{const p=x.tot?Math.round(x.done/x.tot*100):0;
     h+=`<tr><td><span style="color:${x.r.color}">●</span> ${x.r.name||'（名称なし）'}<div class="bar"><div style="width:${p}%;background:${colorOf(w)}"></div></div></td><td>${fmtA(x.done)}<br><small>${x.dn}枚</small></td><td>${fmtA(x.tot)}<br><small>${x.n}枚</small></td><td><b>${p}%</b></td></tr>`});
@@ -898,15 +909,15 @@ function summary(){const {w}=cur();const recs=LOG.filter(r=>r.w===w);
   if(dates.length&&rows.length){h+=`<h4>日付×地区</h4><div style="overflow-x:auto"><table><tr><th>日付</th>${rows.map(x=>`<th>${x.r.name||'?'}</th>`).join('')}${other.length?'<th>地区外</th>':''}</tr>`;
     dates.forEach(d=>{h+=`<tr><td>${md(d)}</td>`+rows.map(x=>{const v=sum(recs.filter(r=>r.d===d&&x.keys.has(r.k)));return `<td>${v?fmtA(v):''}</td>`}).join('')+(other.length?`<td>${fmtA(sum(other.filter(r=>r.d===d)))||''}</td>`:'')+`</tr>`});
     h+=`</table></div>`}
-  const ws=[...new Set(LOG.map(r=>r.w))].filter(x=>x!==w);
-  if(ws.length)h+=`<h4>ほかの作業</h4>`+ws.map(x=>{const a=LOG.filter(r=>r.w===x);return `<div style="font-size:13px;padding:3px 0"><span style="color:${colorOf(x)}">■</span> ${x}：${fmtA(sum(a))}（${a.length}枚）</div>`}).join('');
+  const ws=[...new Set(ALL().map(r=>r.w))].filter(x=>x!==w);
+  if(ws.length)h+=`<h4>ほかの作業</h4>`+ws.map(x=>{const a=ALL().filter(r=>r.w===x);return `<div style="font-size:13px;padding:3px 0"><span style="color:${colorOf(x)}">■</span> ${x}：${fmtA(sum(a))}（${a.length}枚）</div>`}).join('');
   if(!recs.length)h+=`<p style="color:#888;font-size:13px">まだ記録がありません。地図を拡大して区画をタップすると ✅ が付きます。</p>`;
   h+=`<p style="font-size:12px;color:#888;margin-top:12px">日報の送り先：${CFG.url?'設定済み（作業者：'+(CFG.worker||'未設定')+'）':'未設定'}　<a href="#" onclick="event.preventDefault();window.__openWCfg()">設定</a></p>`;
   $('wTitle').textContent=`作業実績：${w}`;$('wBody').innerHTML=h;$('wSheet').style.display='block';}
 $('wSum').onclick=summary;window.__openWCfg=()=>openCfg();
 // ---- 記録（スプレッドシートへ送信） ----
-function openCfg(msg){$('cUrl').value=CFG.url||'';$('cWorker').value=CFG.worker||'';$('cKey').value=CFG.key||'';$('cMsg').textContent=msg||'';$('wSheet').style.display='none';$('wCfg').style.display='block'}
-$('cSave').onclick=()=>{CFG={url:$('cUrl').value.trim(),worker:$('cWorker').value.trim(),key:$('cKey').value.trim()};localStorage.setItem(CKEY,JSON.stringify(CFG));
+function openCfg(msg){$('cAdmin').checked=!!CFG.admin;$('cUrl').value=CFG.url||'';$('cWorker').value=CFG.worker||'';$('cKey').value=CFG.key||'';$('cMsg').textContent=msg||'';$('wSheet').style.display='none';$('wCfg').style.display='block'}
+$('cSave').onclick=()=>{CFG={url:$('cUrl').value.trim(),worker:$('cWorker').value.trim(),key:$('cKey').value.trim(),admin:$('cAdmin').checked,adminAsked:true};window.shareApplyRole&&shareApplyRole();localStorage.setItem(CKEY,JSON.stringify(CFG));
   LOG.forEach(r=>{if(!r.sent&&!r.worker)r.worker=CFG.worker});saveLog();$('wCfg').style.display='none';toast('設定を保存しました');status()};
 $('cTest').onclick=async()=>{const u=$('cUrl').value.trim();if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(u)){$('cMsg').textContent='URLが正しくありません（https://script.google.com/macros/s/…/exec）';return}
   $('cMsg').textContent='接続中…';try{const r=await fetch(u);const j=await r.json();$('cMsg').textContent=j.ok?`✅ つながりました：「${j.sheet}」`:'応答はありましたが内容が違います'}catch(e){$('cMsg').textContent='つながりません：URLとデプロイ設定（アクセス：全員）を確認してください'}};
@@ -927,21 +938,21 @@ $('wSend').onclick=async()=>{
     if(!j.ok)throw new Error(j.error||'エラー');
     const ids=new Set(recs.map(r=>r.id));LOG.forEach(r=>{if(ids.has(r.id))r.sent=true});saveLog();
     DEL=DEL.filter(x=>!del.includes(x));saveDel();
-    toast(`📝 日報に記録しました（追加${j.added}・更新${j.updated}・取消${j.deleted}）`);
+    toast(`📝 日報に記録しました（追加${j.added}・更新${j.updated}・取消${j.deleted}）`);pullWork();
   }catch(e){alert('記録できませんでした：'+(e.message||e)+'\n電波の良い所でもう一度「記録」を押してください。チェックはスマホに残っています。')}
   sending=false;status();
 };
 $('wCsv').onclick=()=>{const L=['日付,作業,区分,お客様,地区,町,小字,地番,種別,面積(a),面積(反)'];const CC=window.fudeCat?fudeCat.get():{},CA=window.fudeCat?fudeCat.CAT:{};
   let regs=[];try{regs=JSON.parse(localStorage.getItem('tahara_fields_v1')||'[]')}catch(_){}
   const towns={};
-  LOG.slice().sort((a,b)=>a.d.localeCompare(b.d)||a.w.localeCompare(b.w)).forEach(r=>{let town='';layer.eachLayer(l=>{if(!town&&inPoly([r.lat,r.lng],l.feature.geometry))town=l.feature.properties.name});
+  ALL().sort((a,b)=>a.d.localeCompare(b.d)||a.w.localeCompare(b.w)).forEach(r=>{let town='';layer.eachLayer(l=>{if(!town&&inPoly([r.lat,r.lng],l.feature.geometry))town=l.feature.properties.name});
     const rg=regs.find(x=>x.id===r.rid);const nm=window.fudeNames&&fudeNames.get()[r.k]||{};
     const cv=CC[r.k]||{};L.push([r.d,r.w,window.fudeCat?fudeCat.label(cv):'',cv.cust||'',rg?rg.name:r.rname,town,nm.aza||r.aza,nm.chi||r.chi,r.t===1?'田':'畑',(r.a/100).toFixed(2),(r.a/991.7).toFixed(2)].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))});
   const b=new Blob(['﻿'+L.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`作業実績_${today()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
 
 // ---- モード切替 ----
 function setMode(on){if(on&&window.catModeOff)catModeOff();window.workMode=on;document.body.classList.toggle('wmode',on);$('wBar').style.display=on?'block':'none';
-  if(on){if(window.hideInfo)hideInfo();if((localStorage.getItem('tahara_farm')||'off')==='off'){const b=$('bFarm');b&&b.click()}
+  if(on){pullWork();if(window.hideInfo)hideInfo();if((localStorage.getItem('tahara_farm')||'off')==='off'){const b=$('bFarm');b&&b.click()}
     if(map.getZoom()<15)toast('地図を拡大すると区画をタップできます');status()}
   redraw();}
 $('wEnd').onclick=()=>setMode(false);
@@ -952,8 +963,6 @@ document.getElementById('btns').insertBefore(btn,document.getElementById('bDraw'
 window.workLog={get:()=>LOG,set:a=>{if(Array.isArray(a)){const m=new Map(LOG.map(r=>[r.w+'|'+r.k,r]));a.forEach(r=>m.set(r.w+'|'+r.k,r));LOG=[...m.values()];saveLog();redraw()}},types:()=>TYPES};
 })();
 </script>
-
-
 
 
 <!-- ===== 圃場の区分（会社田・会社畑・セット・単品・菜の花エコ／新規・解約・台帳） ===== -->
@@ -980,8 +989,8 @@ body.printing #cBar{display:none!important}
 #lgSheet .cx{border:none;border-radius:6px;padding:4px 8px;background:#fdeaea;color:#c00;font-weight:bold;font-size:12px}
 </style>
 <div id="cBar">
-  <div class="r" id="cChips"></div>
-  <div class="r" style="margin-top:6px">
+  <div class="r ed" id="cChips"></div>
+  <div class="r ed" style="margin-top:6px">
     <label class="nw"><input type="checkbox" id="cNew"> 新規</label>
     <input type="text" id="cCust" list="custList" placeholder="お客様名"><datalist id="custList"></datalist>
   </div>
@@ -1039,7 +1048,7 @@ window.catInfoExtra=it=>{const v=C[keyOf(it)];if(!v)return '';const c=CAT[v.c];
 
 // ---- タップで区分 ----
 const curCust=()=>CAT[pick]&&CAT[pick].cust?$('cCust').value.trim():'';
-window.catTap=(it,l)=>{if(!window.catMode)return false;const k=keyOf(it),v=C[k],nw=$('cNew').checked;
+window.catTap=(it,l)=>{if(!window.catMode||document.body.classList.contains('viewer'))return false;const k=keyOf(it),v=C[k],nw=$('cNew').checked;
   if(pick===0||(v&&v.c===pick&&!!v.nw===nw&&(v.cust||'')===curCust()))delete C[k];
   else C[k]={c:pick,cust:curCust(),nw,a:Math.round(it.a),t:it.t,lat:+it.cy.toFixed(6),lng:+it.cx.toFixed(6),since:(v&&v.c===pick&&v.since)||today()};
   save();window.fudeRefresh&&fudeRefresh(true);stat();return true};
@@ -1106,6 +1115,7 @@ function rows(){const nm=window.fudeNames?fudeNames.get():{};
   return Object.entries(C).filter(([k,v])=>CAT[v.c]).map(([k,v])=>{let town='';layer.eachLayer(l=>{if(!town&&inPoly([v.lat,v.lng],l.feature.geometry))town=l.feature.properties.name});
     const n=nm[k]||{};return {k,cat:CAT[v.c].n,cust:v.cust||'',nw:!!v.nw,since:v.since||'',town,aza:n.aza||'',chi:n.chi||'',t:v.t===1?'田':v.t===2?'畑':'',a:v.a||0,lat:v.lat,lng:v.lng}})
   .sort((a,b)=>a.cat.localeCompare(b.cat,'ja')||a.cust.localeCompare(b.cust,'ja')||a.town.localeCompare(b.town,'ja'));}
+window.catShare={body:()=>({rows:rows(),cancel:H,order:ORDER.map(c=>({name:CAT[c].n,cust:!!CAT[c].cust,company:c===1||c===4}))}),setCancel:h=>{H=Array.isArray(h)?h:[];saveH()}};
 $('lgCsv').onclick=()=>{const L=['区分,お客様,新規,登録日,町,小字,地番,田畑,面積(a),面積(反),緯度,経度'];
   rows().forEach(r=>L.push([r.cat,r.cust,r.nw?'新規':'',r.since,r.town,r.aza,r.chi,r.t,(r.a/100).toFixed(2),(r.a/991.7).toFixed(2),r.lat,r.lng].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')));
   const b=new Blob(['﻿'+L.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`圃場台帳_${today()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
@@ -1142,6 +1152,109 @@ window.catBulk=(coords,regionName)=>{
   its.forEach(it=>{const k=keyOf(it);if(c===0)delete C[k];else C[k]={c,cust,nw,a:Math.round(it.a),t:it.t,lat:+it.cy.toFixed(6),lng:+it.cx.toFixed(6),since:today()}});
   save();window.fudeRefresh&&fudeRefresh(true);alert(c===0?`${its.length}枚の区分を消しました`:`${its.length}枚を「${CAT[c].n}${nw?'・新規':''}」にしました`);
 };
+})();
+</script>
+
+
+<!-- ===== みんなで共有（管理者が編集 → スプレッドシート → 全員が自動取り込み） ===== -->
+<style>
+body.viewer #bDraw,body.viewer #cBar .ed,body.viewer #lgNewOff,body.viewer #lgReset,body.viewer #lgSend,body.viewer #lgBody .cx,
+body.viewer #fSheet .bt,body.viewer #info .nbn,body.viewer #fudeImpPref,body.viewer #fudeDel{display:none!important}
+#shBadge{position:absolute;z-index:1001;left:10px;bottom:calc(env(safe-area-inset-bottom) + 26px);background:#ff3b30;color:#fff;border:none;border-radius:20px;padding:9px 14px;font-size:14px;font-weight:bold;box-shadow:0 2px 8px rgba(0,0,0,.35);display:none}
+body.printing #shBadge,body.wmode #shBadge{display:none!important}
+#shBox{margin-top:16px;border-top:2px solid #e8eee9;padding-top:10px}
+#shBox h4{margin:0 0 6px;font-size:15px;color:#2f5d46}
+#shStat{font-size:13px;color:#444;background:#f6f8f6;border-radius:8px;padding:8px 10px;line-height:1.6}
+#vwNote{font-size:12px;color:#7a1f5c;margin-top:4px}
+</style>
+<button id="shBadge">● 未共有の変更 → みんなに共有</button>
+<script>
+(()=>{
+const SH_KEYS=['tahara_fude_cat','tahara_fields_v1','tahara_fude_names','tahara_cat_cancel'];
+const VKEY='tahara_share_ver',DKEY='tahara_share_dirty',TKEY='tahara_share_time';
+const $=id=>document.getElementById(id);
+const cfg=()=>{try{return JSON.parse(localStorage.getItem('tahara_work_cfg')||'{}')}catch(e){return {}}};
+const isAdmin=()=>{const c=cfg();return !c.url||!!c.admin};   // 送り先未設定なら1台で使う＝編集できる
+let applying=false;
+const toast=t=>{const e=$('wToast');if(!e){alert(t);return}e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',2200)};
+
+// 管理者が共有データを変えたら「未共有」にする
+const _set=localStorage.setItem.bind(localStorage);
+localStorage.setItem=function(k,v){_set(k,v);if(!applying&&SH_KEYS.includes(k)&&isAdmin()&&cfg().url){_set(DKEY,'1');badge()}};
+const dirty=()=>localStorage.getItem(DKEY)==='1';
+function badge(){$('shBadge').style.display=(isAdmin()&&cfg().url&&dirty())?'block':'none';stat()}
+
+// ---- 役割（管理者／見るだけ） ----
+window.shareApplyRole=()=>{document.body.classList.toggle('viewer',!isAdmin());badge()};
+
+// ---- 取り込み ----
+async function pull(manual){
+  const c=cfg();if(!c.url){if(manual)alert('スプレッドシートの送り先が未設定です（「作業」→「記録」で設定）');return}
+  try{
+    const r=await fetch(c.url+(c.url.includes('?')?'&':'?')+'get=shared',{cache:'no-store'});const j=await r.json();
+    if(!j.ok){if(manual)alert('取り込めません：'+(j.error||''));return}
+    if(!j.ver){if(manual)alert('まだ共有データがありません（管理者が「みんなに共有」を押すとできます）');return}
+    const local=+(localStorage.getItem(VKEY)||0);
+    if(j.ver<=local&&!manual){stat();return}
+    if(isAdmin()&&dirty()){if(manual&&!confirm('この端末に、まだ共有していない変更があります。\n共有データで上書きすると、その変更は消えます。上書きしますか？'))return;if(!manual){stat();return}}
+    const d=JSON.parse(j.data);
+    applying=true;
+    try{
+      window.fieldsSet&&fieldsSet(d.regions||[]);
+      window.fudeNames&&fudeNames.set(d.names||{});
+      window.catShare&&catShare.setCancel(d.cancel||[]);
+      window.fudeCat&&fudeCat.set(d.cat||{});
+    }finally{applying=false}
+    _set(VKEY,String(j.ver));_set(TKEY,String(Date.now()));_set(DKEY,'0');badge();
+    if(manual||j.ver>local)toast(`最新の区分・地区を取り込みました（${j.by||''} ${fmtT(j.ver)}）`);
+  }catch(e){if(manual)alert('取り込めませんでした（電波を確認してください）')}
+}
+const fmtT=v=>{const d=new Date(+v);return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`};
+
+// ---- 共有（管理者） ----
+async function publish(){
+  const c=cfg();if(!c.url){alert('スプレッドシートの送り先が未設定です。「作業」→「記録」で設定してください。');return}
+  if(!isAdmin()){alert('この端末は「見るだけ」です');return}
+  const g=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}};
+  const data={cat:g('tahara_fude_cat')||{},regions:g('tahara_fields_v1')||[],names:g('tahara_fude_names')||{},cancel:g('tahara_cat_cancel')||[]};
+  const body={type:'share',key:c.key||'',by:c.worker||'',data:JSON.stringify(data),...(window.catShare?catShare.body():{})};
+  const b=$('shBadge');b.textContent='共有中…';
+  try{
+    const r=await fetch(c.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});const j=await r.json();
+    if(!j.ok)throw new Error(j.error||'エラー');
+    if(!j.ver)throw new Error('GASが古い版です。新しい「コード.gs」に入れ替えて「新バージョン」でデプロイしてください');
+    _set(VKEY,String(j.ver));_set(DKEY,'0');_set(TKEY,String(Date.now()));
+    toast(`みんなに共有しました（区分 ${Object.keys(data.cat).length}枚・地区 ${data.regions.length}件）`);
+  }catch(e){alert('共有できませんでした：'+(e.message||e))}
+  b.textContent='● 未共有の変更 → みんなに共有';badge();
+}
+$('shBadge').onclick=publish;
+
+// 台帳の「スプレッドシートへ送る」＝みんなに共有（台帳も一緒に作り直す）
+const ls=$('lgSend');if(ls){ls.textContent='みんなに共有（シートへ送る）';ls.onclick=publish}
+
+// ---- 一覧画面に共有欄 ----
+const box=document.createElement('div');box.id='shBox';
+box.innerHTML=`<h4>みんなで共有</h4><div id="shStat"></div><div class="bt"><button class="sub" id="shPull">最新を取り込む</button><button id="shPub">みんなに共有</button></div>`;
+$('lSheet').appendChild(box);
+$('shPull').onclick=()=>pull(true);$('shPub').onclick=publish;
+function stat(){const e=$('shStat');if(!e)return;const c=cfg(),v=+(localStorage.getItem(VKEY)||0);
+  $('shPub').style.display=isAdmin()&&c.url?'':'none';
+  e.innerHTML=!c.url?'スプレッドシートの送り先が未設定です（この端末だけで使っています）。<br>「作業」→「記録」で設定すると共有できます。'
+   :(isAdmin()?'この端末は<b>管理者</b>です（区分・地区・小字を編集できます）。':'この端末は<b>見るだけ</b>です。区分・地区は管理者が共有したものが自動で入ります。')+
+    `<br>共有データ：${v?fmtT(v)+' の版':'まだありません'}`+(isAdmin()&&dirty()?'<br><b style="color:#c00">● まだ共有していない変更があります</b>':'');}
+// 一覧を開くたびに状態を更新
+const ol=window.openList;if(ol)window.openList=()=>{ol();stat()};
+
+// ---- 起動時 ----
+(function first(){const c=cfg();
+  if(c.url&&!c.adminAsked){const a=confirm('【共有の設定】\nこの端末は「管理者」ですか？\n\nOK＝管理者（区分・地区を編集してみんなに共有する）\nキャンセル＝見るだけ（作業の✅と記録はできます）');
+    c.admin=a;c.adminAsked=true;_set('tahara_work_cfg',JSON.stringify(c))}
+  if(c.url&&c.admin&&!localStorage.getItem(VKEY))_set(DKEY,'1');  // 初めての共有を促す
+  shareApplyRole();
+  setTimeout(()=>{pull(false);window.workPull&&workPull()},1200);
+})();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){pull(false);window.workPull&&workPull()}});
 })();
 </script>
 
